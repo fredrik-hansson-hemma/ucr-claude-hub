@@ -1,0 +1,30 @@
+# Node
+node_modules/
+dist/
+dist-ssr/
+*.local
+
+# Rust / Tauri
+src-tauri/target/
+src-tauri/WixTools/
+
+# Editor
+.vscode/settings.json
+.idea/
+*.suo
+*.user
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Env files – never commit secrets
+.env
+.env.local
+.env.*.local
+
+# Tauri build artifacts
+src-tauri/gen/
+
+# Claude Code session files
+.claude/cache/
