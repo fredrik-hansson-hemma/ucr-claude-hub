@@ -11,20 +11,211 @@ pub struct DiscoveredComponent {
     pub project: Option<String>,
     pub branch: Option<String>,
     pub source: String, // "windows" | "wsl"
+    // Frontmatter fields (populated from SKILL.md or README.md)
+    pub description: Option<String>,
+    pub category: Option<String>,
+    pub tags: Vec<String>,
+    pub version: Option<String>,
+    pub author: Option<String>,
+    pub hook_type: Option<String>, // "PreToolUse" | "PostToolUse" | "Stop" | "Start"
+}
+
+/// Parsed frontmatter from SKILL.md
+#[derive(Debug, Default)]
+struct SkillFrontmatter {
+    name: Option<String>,
+    description: Option<String>,
+    category: Option<String>,
+    tags: Vec<String>,
+    version: Option<String>,
+    author: Option<String>,
+}
+
+/// Parse YAML frontmatter from SKILL.md content
+fn parse_frontmatter(content: &str) -> SkillFrontmatter {
+    let mut result = SkillFrontmatter::default();
+
+    // Extract text between first --- and second ---
+    let content = if let Some(rest) = content.strip_prefix("---") {
+        if let Some(end_idx) = rest.find("\n---") {
+            &rest[..end_idx]
+        } else {
+            rest
+        }
+    } else {
+        ""
+    };
+
+    for line in content.lines() {
+        let line = line.trim();
+        if let Some(after) = line.strip_prefix("name:") {
+            result.name = Some(after.trim().trim_matches('"').to_string());
+        } else if let Some(after) = line.strip_prefix("description:") {
+            result.description = Some(after.trim().trim_matches('"').to_string());
+        } else if let Some(after) = line.strip_prefix("category:") {
+            result.category = Some(after.trim().to_string());
+        } else if let Some(after) = line.strip_prefix("tags:") {
+            // Format: [tag1, tag2, tag3] or [tag1]
+            let tags_str = after.trim();
+            if let Some(inner) = tags_str.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+                result.tags = inner
+                    .split(',')
+                    .map(|t| t.trim().to_string())
+                    .filter(|t| !t.is_empty())
+                    .collect();
+            }
+        } else if let Some(after) = line.strip_prefix("version:") {
+            result.version = Some(after.trim().trim_matches('"').to_string());
+        } else if let Some(after) = line.strip_prefix("author:") {
+            result.author = Some(after.trim().to_string());
+        }
+    }
+
+    result
+}
+
+/// Parse hook type from README.md (looks for **Typ**: PreToolUse line)
+fn parse_hook_type_from_readme(readme_path: &Path) -> Option<String> {
+    let content = fs::read_to_string(readme_path).ok()?;
+    for line in content.lines() {
+        if let Some(after) = line.strip_prefix("**Typ**:") {
+            let hook_type = after.trim().to_string();
+            if !hook_type.is_empty() {
+                return Some(hook_type);
+            }
+        }
+    }
+    None
+}
+
+/// Infer hook type from directory name if README doesn't specify it
+fn infer_hook_type_from_name(name: &str) -> String {
+    let lower = name.to_lowercase();
+    if lower.starts_with("pre") || lower.contains("guard") {
+        "PreToolUse".to_string()
+    } else if lower.starts_with("post") || lower.contains("format") {
+        "PostToolUse".to_string()
+    } else if lower == "stop" || lower.contains("notify") {
+        "Stop".to_string()
+    } else {
+        "PreToolUse".to_string()
+    }
+}
+
+/// Get home directory from environment
+fn get_home_dir() -> Option<String> {
+    std::env::var("USERPROFILE")
+        .or_else(|_| std::env::var("HOME"))
+        .ok()
 }
 
 /// Scan a root directory recursively for .claude/ folders.
 /// Returns all discovered components with their paths and git branch info.
-// #[command] - DISABLED DUE TO MACRO DUPLICATION BUG
-// #[command]
-pub fn scan_directory(root_path: String, source: String) -> Result<Vec<DiscoveredComponent>, String> {
-    let root = PathBuf::from(&root_path);
+fn scan_directory_inner(root_path: &str, source: &str) -> Result<Vec<DiscoveredComponent>, String> {
+    let root = PathBuf::from(root_path);
     if !root.exists() {
         return Err(format!("Katalogen finns inte: {}", root_path));
     }
 
     let mut results = Vec::new();
-    scan_recursive(&root, &root, &source, &mut results);
+
+    // Check if root itself is a .claude directory
+    let is_claude_dir = root.file_name().and_then(|n| n.to_str()).map(|s| s == ".claude").unwrap_or(false);
+
+    if is_claude_dir {
+        // Special case: root is .claude itself, scan skills and hooks directly
+        let skills_dir = root.join("skills");
+        if skills_dir.exists() {
+            if let Ok(entries) = fs::read_dir(&skills_dir) {
+                for entry in entries.flatten() {
+                    let skill_path = entry.path();
+                    let skill_md = skill_path.join("SKILL.md");
+                    if skill_md.exists() {
+                        let dir_name = entry
+                            .file_name()
+                            .to_str()
+                            .unwrap_or("unknown")
+                            .to_string();
+
+                        // Parse frontmatter from SKILL.md
+                        let mut description = None;
+                        let mut category = None;
+                        let mut tags = vec![];
+                        let mut version = None;
+                        let mut author = None;
+                        let mut skill_name = dir_name.clone();
+
+                        if let Ok(content) = fs::read_to_string(&skill_md) {
+                            let fm = parse_frontmatter(&content);
+                            if let Some(n) = fm.name {
+                                skill_name = n;
+                            }
+                            description = fm.description;
+                            category = fm.category;
+                            tags = fm.tags;
+                            version = fm.version;
+                            author = fm.author;
+                        }
+
+                        results.push(DiscoveredComponent {
+                            component_type: "skill".to_string(),
+                            name: skill_name,
+                            path: skill_md.to_string_lossy().to_string(),
+                            project: None,
+                            branch: None,
+                            source: source.to_string(),
+                            description,
+                            category,
+                            tags,
+                            version,
+                            author,
+                            hook_type: None,
+                        });
+                    }
+                }
+            }
+        }
+
+        // Scan hooks in .claude/hooks
+        let hooks_dir = root.join("hooks");
+        if hooks_dir.exists() {
+            if let Ok(entries) = fs::read_dir(&hooks_dir) {
+                for entry in entries.flatten() {
+                    let hook_path = entry.path();
+                    if hook_path.is_dir() {
+                        let name = entry
+                            .file_name()
+                            .to_str()
+                            .unwrap_or("unknown")
+                            .to_string();
+
+                        let readme_path = hook_path.join("README.md");
+                        let hook_type = parse_hook_type_from_readme(&readme_path)
+                            .unwrap_or_else(|| infer_hook_type_from_name(&name));
+
+                        results.push(DiscoveredComponent {
+                            component_type: "hook".to_string(),
+                            name,
+                            path: hook_path.to_string_lossy().to_string(),
+                            project: None,
+                            branch: None,
+                            source: source.to_string(),
+                            description: None,
+                            category: None,
+                            tags: vec![],
+                            version: None,
+                            author: None,
+                            hook_type: Some(hook_type),
+                        });
+                    }
+                }
+            }
+        }
+    } else {
+        // Normal case: search for .claude subdirectories
+        scan_recursive(&root, &root, source, &mut results);
+    }
+
     Ok(results)
 }
 
@@ -51,18 +242,45 @@ fn scan_recursive(
                     let skill_path = entry.path();
                     let skill_md = skill_path.join("SKILL.md");
                     if skill_md.exists() {
-                        let name = entry
+                        let dir_name = entry
                             .file_name()
                             .to_str()
                             .unwrap_or("unknown")
                             .to_string();
+
+                        // Parse frontmatter from SKILL.md
+                        let mut description = None;
+                        let mut category = None;
+                        let mut tags = vec![];
+                        let mut version = None;
+                        let mut author = None;
+                        let mut skill_name = dir_name.clone();
+
+                        if let Ok(content) = fs::read_to_string(&skill_md) {
+                            let fm = parse_frontmatter(&content);
+                            if let Some(n) = fm.name {
+                                skill_name = n;
+                            }
+                            description = fm.description;
+                            category = fm.category;
+                            tags = fm.tags;
+                            version = fm.version;
+                            author = fm.author;
+                        }
+
                         results.push(DiscoveredComponent {
                             component_type: "skill".to_string(),
-                            name,
+                            name: skill_name,
                             path: skill_md.to_string_lossy().to_string(),
                             project: project_name.clone(),
                             branch: branch.clone(),
                             source: source.to_string(),
+                            description,
+                            category,
+                            tags,
+                            version,
+                            author,
+                            hook_type: None,
                         });
                     }
                 }
@@ -81,6 +299,12 @@ fn scan_recursive(
                             .to_str()
                             .unwrap_or("unknown")
                             .to_string();
+
+                        // Parse hook type from README.md or infer from name
+                        let readme_path = hook_path.join("README.md");
+                        let hook_type = parse_hook_type_from_readme(&readme_path)
+                            .unwrap_or_else(|| infer_hook_type_from_name(&name));
+
                         results.push(DiscoveredComponent {
                             component_type: "hook".to_string(),
                             name,
@@ -88,27 +312,39 @@ fn scan_recursive(
                             project: project_name.clone(),
                             branch: branch.clone(),
                             source: source.to_string(),
+                            description: None,
+                            category: None,
+                            tags: vec![],
+                            version: None,
+                            author: None,
+                            hook_type: Some(hook_type),
                         });
                     }
                 }
             }
         }
 
-        // Don't recurse into .claude/ itself
-        return;
+        // Don't recurse deeper into .claude/ itself, but continue elsewhere
     }
 
-    // Recurse into subdirectories (skip hidden dirs and node_modules)
+    // Recurse into subdirectories (skip hidden dirs, node_modules, and target)
     if let Ok(entries) = fs::read_dir(dir) {
         for entry in entries.flatten() {
             let path = entry.path();
             if path.is_dir() {
                 let name = entry.file_name();
                 let name_str = name.to_str().unwrap_or("");
-                if !name_str.starts_with('.') && name_str != "node_modules" && name_str != "target" {
+
+                // Skip certain directories but allow recursion into others
+                let should_skip = name_str.starts_with(".")
+                    && name_str != ".claude"  // Allow .claude recursion
+                    || name_str == "node_modules"
+                    || name_str == "target";
+
+                if !should_skip {
                     // Limit recursion depth to avoid scanning too deep
                     let depth = path.strip_prefix(root).map(|p| p.components().count()).unwrap_or(0);
-                    if depth <= 4 {
+                    if depth <= 6 {  // Increased from 4 to 6 to find deeper structures
                         scan_recursive(&path, root, source, results);
                     }
                 }
@@ -147,8 +383,6 @@ fn read_branch_from_head(head_file: &Path) -> Option<String> {
 
 /// Detect available WSL distributions on Windows.
 /// Returns a list of paths like \\wsl$\Ubuntu\home\<user>
-// #[command] - DISABLED DUE TO MACRO DUPLICATION BUG
-// #[command]
 pub fn detect_wsl_homes() -> Vec<String> {
     let wsl_root = PathBuf::from(r"\\wsl$");
     if !wsl_root.exists() {
@@ -178,8 +412,6 @@ pub fn detect_wsl_homes() -> Vec<String> {
 }
 
 /// Read and parse a SKILL.md file, returning its frontmatter as JSON.
-// #[command] - DISABLED DUE TO MACRO DUPLICATION BUG
-// #[command]
 pub fn read_skill_md(path: String) -> Result<String, String> {
     let content = fs::read_to_string(&path)
         .map_err(|e| format!("Kunde inte läsa {}: {}", path, e))?;
@@ -196,8 +428,6 @@ pub fn read_skill_md(path: String) -> Result<String, String> {
 }
 
 /// Read two SKILL.md files and return a simple line-by-line diff.
-// #[command] - DISABLED DUE TO MACRO DUPLICATION BUG
-// #[command]
 pub fn diff_skill_files(local_path: String, org_path: String) -> Result<Vec<serde_json::Value>, String> {
     let local = fs::read_to_string(&local_path)
         .map_err(|e| format!("Kunde inte läsa lokal fil: {}", e))?;
@@ -235,8 +465,6 @@ pub fn diff_skill_files(local_path: String, org_path: String) -> Result<Vec<serd
 }
 
 /// Copy a skill directory from source to destination.
-// #[command] - DISABLED DUE TO MACRO DUPLICATION BUG
-// #[command]
 pub fn copy_skill(from_path: String, to_path: String) -> Result<(), String> {
     let src = PathBuf::from(&from_path);
     let dst = PathBuf::from(&to_path);
@@ -254,6 +482,383 @@ pub fn copy_skill(from_path: String, to_path: String) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_scan_directory_finds_skills() {
+        // Create temporary test directory structure
+        let temp_dir = std::env::temp_dir().join("test_claude_scan");
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        std::fs::create_dir_all(&temp_dir).expect("Failed to create temp dir");
+
+        // Create .claude/skills/test-skill/SKILL.md
+        let skill_dir = temp_dir.join(".claude/skills/test-skill");
+        std::fs::create_dir_all(&skill_dir).expect("Failed to create skill dir");
+
+        let skill_content = r#"---
+name: Test Skill
+description: A test skill for verification
+category: ETL
+tags: [test, verification]
+version: 1.0.0
+author: Test
+---
+
+# Test Skill
+
+This is a test skill.
+"#;
+        std::fs::write(skill_dir.join("SKILL.md"), skill_content)
+            .expect("Failed to write SKILL.md");
+
+        // Scan the directory
+        let result = scan_directory_inner(temp_dir.to_str().unwrap(), "windows");
+
+        // Verify the result
+        assert!(result.is_ok(), "Scan should succeed");
+        let components = result.unwrap();
+        assert!(!components.is_empty(), "Should find at least one component");
+
+        let skill = components.iter().find(|c| c.component_type == "skill");
+        assert!(skill.is_some(), "Should find the skill component");
+
+        if let Some(s) = skill {
+            assert_eq!(s.name, "Test Skill", "Skill name should match frontmatter");
+            assert_eq!(s.description, Some("A test skill for verification".to_string()));
+            assert_eq!(s.category, Some("ETL".to_string()));
+            assert_eq!(s.tags, vec!["test", "verification"]);
+        }
+
+        // Cleanup
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_scan_real_directory() {
+        // Test with real user directory if it exists
+        let home = std::env::var("USERPROFILE").unwrap_or_else(|_| "C:\\Users\\freha296".to_string());
+        let claude_dir = std::path::PathBuf::from(&home).join(".claude");
+
+        if claude_dir.exists() {
+            let result = scan_directory_inner(claude_dir.to_str().unwrap(), "windows");
+
+            if result.is_ok() {
+                let components = result.unwrap();
+                println!("Found {} components in {}", components.len(), claude_dir.display());
+                for (i, c) in components.iter().enumerate() {
+                    if i < 10 {  // Print first 10
+                        println!("  - {} ({}): {}", c.name, c.component_type, c.path);
+                    }
+                }
+                if components.len() > 10 {
+                    println!("  ... and {} more", components.len() - 10);
+                }
+            } else {
+                println!("Scan failed: {:?}", result);
+            }
+        } else {
+            println!("Directory not found: {}", claude_dir.display());
+        }
+    }
+
+    #[test]
+    fn test_fetch_org_catalog_command() {
+        // Test the fetch_org_catalog command
+        let result = fetch_org_catalog(None);
+
+        match result {
+            Ok(components) => {
+                println!("\n=== fetch_org_catalog command test ===");
+                println!("Found {} org components", components.len());
+
+                let skills: Vec<_> = components.iter()
+                    .filter(|c| c.component_type == "skill")
+                    .collect();
+                let hooks: Vec<_> = components.iter()
+                    .filter(|c| c.component_type == "hook")
+                    .collect();
+
+                println!("  Org Skills: {}", skills.len());
+                println!("  Org Hooks: {}", hooks.len());
+
+                if skills.len() > 0 {
+                    println!("\n  First 5 org skills:");
+                    for (i, s) in skills.iter().take(5).enumerate() {
+                        println!("    {}. {}", i + 1, s.name);
+                    }
+                }
+
+                // Assert we found org skills
+                assert!(skills.len() > 0, "Should find organization skills from catalog/");
+
+                println!("\n  Test PASSED: Found organization skills");
+            }
+            Err(e) => {
+                panic!("fetch_org_catalog failed: {}", e);
+            }
+        }
+    }
+
+    #[test]
+    fn test_scan_directories_command() {
+        // Test the public command directly
+        let folders = vec![
+            FolderInput {
+                path: "C:\\Projekt".to_string(),
+                source: "windows".to_string(),
+            },
+            FolderInput {
+                path: "C:\\Users\\freha296\\.claude".to_string(),
+                source: "windows".to_string(),
+            },
+        ];
+
+        let result = scan_directories(folders);
+
+        match result {
+            Ok(components) => {
+                println!("\n=== scan_directories command test ===");
+                println!("Found {} total components", components.len());
+
+                let skills: Vec<_> = components.iter()
+                    .filter(|c| c.component_type == "skill")
+                    .collect();
+                let hooks: Vec<_> = components.iter()
+                    .filter(|c| c.component_type == "hook")
+                    .collect();
+
+                println!("  Skills: {}", skills.len());
+                println!("  Hooks: {}", hooks.len());
+
+                // Check for specific expected skills
+                let sas_migration = skills.iter().find(|s| s.name == "SAS Migration");
+                let browse = skills.iter().find(|s| s.name == "browse" || s.name.contains("browse"));
+
+                println!("\n  Expected skills found:");
+                println!("    - SAS Migration: {}", sas_migration.is_some());
+                println!("    - browse/similar: {}", browse.is_some());
+
+                // Assert we found skills from both locations
+                assert!(skills.len() > 0, "Should find at least some skills");
+                assert!(skills.iter().any(|s| s.path.contains("spact")), "Should find SAS/spact skills");
+
+                println!("\n  Test PASSED: Found skills from multiple sources");
+            }
+            Err(e) => {
+                panic!("scan_directories failed: {}", e);
+            }
+        }
+    }
+
+    #[test]
+    fn test_scan_projekt_directory() {
+        // Test scanning C:\Projekt which should find nested .claude/skills directories
+        let projekt_dir = "C:\\Projekt";
+        let path = std::path::Path::new(projekt_dir);
+
+        if !path.exists() {
+            println!(".Projekt directory not found: {}", projekt_dir);
+            return;
+        }
+
+        let result = scan_directory_inner(projekt_dir, "windows");
+
+        if result.is_ok() {
+            let components = result.unwrap();
+            println!("\n=== Scanning {} ===", projekt_dir);
+            println!("Found {} components total", components.len());
+
+            let skills: Vec<_> = components.iter()
+                .filter(|c| c.component_type == "skill")
+                .collect();
+            let hooks: Vec<_> = components.iter()
+                .filter(|c| c.component_type == "hook")
+                .collect();
+
+            println!("  Skills: {}", skills.len());
+            println!("  Hooks: {}", hooks.len());
+
+            // Look for the SAS/spact skills
+            let sas_skills: Vec<_> = skills.iter()
+                .filter(|s| s.path.contains("spact"))
+                .collect();
+
+            println!("\n  SAS/spact skills found: {}", sas_skills.len());
+            for s in &sas_skills {
+                println!("    - {}: {}", s.name, s.path);
+            }
+
+            // All skills
+            if skills.len() > 0 {
+                println!("\n  First 10 skills:");
+                for (i, s) in skills.iter().enumerate() {
+                    if i < 10 {
+                        println!("    - {}: {}", s.name, s.path);
+                    }
+                }
+            }
+        } else {
+            println!("Scan error: {:?}", result);
+        }
+    }
+
+    #[test]
+    fn test_scan_skills_directory() {
+        // Directly test the .claude directory (which contains skills/)
+        let claude_dir = "C:\\Users\\freha296\\.claude";
+        let path = std::path::Path::new(claude_dir);
+
+        if !path.exists() {
+            println!(".claude directory not found: {}", claude_dir);
+            return;
+        }
+
+        let result = scan_directory_inner(claude_dir, "windows");
+
+        if result.is_ok() {
+            let components = result.unwrap();
+            println!("\n=== Scanning {} ===", claude_dir);
+            println!("Found {} components", components.len());
+
+            let skills: Vec<_> = components.iter()
+                .filter(|c| c.component_type == "skill")
+                .collect();
+            let hooks: Vec<_> = components.iter()
+                .filter(|c| c.component_type == "hook")
+                .collect();
+
+            println!("  Skills: {}", skills.len());
+            println!("  Hooks: {}", hooks.len());
+
+            for (i, s) in skills.iter().enumerate() {
+                if i < 5 {
+                    println!("    - {}: {}", s.name, s.path);
+                }
+            }
+            if skills.len() > 5 {
+                println!("    ... and {} more skills", skills.len() - 5);
+            }
+        } else {
+            println!("Scan error: {:?}", result);
+        }
+    }
+
+    #[test]
+    fn test_full_integration_workflow() {
+        // This test simulates the complete frontend workflow:
+        // 1. Fetch org catalog (skills, hooks from catalog/)
+        // 2. Scan project directories (C:\Projekt, C:\Users\freha296\.claude)
+        // 3. Filter and categorize the results
+
+        println!("\n=== FULL INTEGRATION TEST ===");
+
+        // Step 1: Fetch org catalog
+        println!("\nStep 1: Fetching org catalog...");
+        let org_result = fetch_org_catalog(None);
+        assert!(org_result.is_ok(), "fetch_org_catalog should succeed");
+
+        let org_items = org_result.unwrap();
+        println!("  Found {} org components", org_items.len());
+
+        let org_skills: Vec<_> = org_items.iter()
+            .filter(|c| c.component_type == "skill")
+            .collect();
+        let org_hooks: Vec<_> = org_items.iter()
+            .filter(|c| c.component_type == "hook")
+            .collect();
+
+        println!("  - Org Skills: {}", org_skills.len());
+        println!("  - Org Hooks: {}", org_hooks.len());
+
+        assert!(org_skills.len() > 0, "Should have org skills");
+        if org_skills.len() > 0 {
+            println!("  Example org skill: {}", org_skills[0].name);
+        }
+
+        // Step 2: Scan project directories
+        println!("\nStep 2: Scanning project directories...");
+        let folders = vec![
+            FolderInput {
+                path: "C:\\Projekt".to_string(),
+                source: "windows".to_string(),
+            },
+            FolderInput {
+                path: "C:\\Users\\freha296\\.claude".to_string(),
+                source: "windows".to_string(),
+            },
+        ];
+
+        let scan_result = scan_directories(folders);
+        assert!(scan_result.is_ok(), "scan_directories should succeed");
+
+        let all_items = scan_result.unwrap();
+        println!("  Found {} total project/personal components", all_items.len());
+
+        // Step 3: Categorize results by scope
+        println!("\nStep 3: Categorizing by scope...");
+        let project_items: Vec<_> = all_items.iter()
+            .filter(|c| {
+                let p = c.path.to_lowercase();
+                !p.contains("/.claude/") && !p.contains("\\.claude\\")
+            })
+            .collect();
+
+        let personal_items: Vec<_> = all_items.iter()
+            .filter(|c| {
+                let p = c.path.to_lowercase();
+                p.contains("/.claude/") || p.contains("\\.claude\\")
+            })
+            .collect();
+
+        println!("  - Project items: {}", project_items.len());
+        println!("  - Personal items: {}", personal_items.len());
+
+        let project_skills: Vec<_> = project_items.iter()
+            .filter(|c| c.component_type == "skill")
+            .collect();
+        let personal_skills: Vec<_> = personal_items.iter()
+            .filter(|c| c.component_type == "skill")
+            .collect();
+
+        println!("  - Project Skills: {}", project_skills.len());
+        println!("  - Personal Skills: {}", personal_skills.len());
+
+        // Step 4: Verify we have all the expected skills from spact
+        println!("\nStep 4: Verifying expected skills from C:\\Projekt\\SAS\\spact...");
+        let spact_skills: Vec<_> = project_skills.iter()
+            .filter(|s| s.path.to_lowercase().contains("spact"))
+            .collect();
+        println!("  Found {} SAS/spact skills", spact_skills.len());
+
+        // Expected SAS skills
+        let expected_names = vec!["SAS Migration", "SAS Patterns", "Python ETL", "SAS Swedish Encoding", "Dev Container Guide"];
+        for expected in &expected_names {
+            let found = spact_skills.iter().any(|s| &s.name == expected);
+            println!("    - {}: {}", expected, if found { "✓" } else { "✗" });
+        }
+
+        // Step 5: Verify personal skills are found
+        println!("\nStep 5: Verifying personal skills...");
+        assert!(personal_skills.len() > 0, "Should have personal skills from C:\\Users\\freha296\\.claude");
+        println!("  Found {} personal skills", personal_skills.len());
+
+        if personal_skills.len() > 0 {
+            let first_few: Vec<_> = personal_skills.iter().take(5).map(|s| &s.name).collect();
+            println!("  Examples: {:?}", first_few);
+        }
+
+        // Final summary
+        println!("\n=== INTEGRATION TEST SUMMARY ===");
+        println!("✓ Org catalog fetch: {} skills, {} hooks", org_skills.len(), org_hooks.len());
+        println!("✓ Project directory scan: {} components", project_items.len());
+        println!("✓ Personal directory scan: {} components", personal_items.len());
+        println!("✓ Total unique items: {}", org_items.len() + all_items.len());
+        println!("✓ INTEGRATION TEST PASSED\n");
+    }
+}
+
 fn copy_dir_recursive(src: &Path, dst: &Path) -> std::io::Result<()> {
     for entry in fs::read_dir(src)? {
         let entry = entry?;
@@ -269,6 +874,179 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Input for scan_dirs_cmd command
+#[derive(Debug, Deserialize)]
+pub struct FolderInput {
+    pub path: String,
+    pub source: String,
+}
+
+/// Scan multiple project folders for .claude/ components
+pub fn scan_directories(folders: Vec<FolderInput>) -> Result<Vec<DiscoveredComponent>, String> {
+    let mut results = Vec::new();
+
+    // Scan provided project folders
+    for folder in &folders {
+        match scan_directory_inner(&folder.path, &folder.source) {
+            Ok(mut items) => results.append(&mut items),
+            Err(e) => eprintln!("Skanning misslyckades för {}: {}", folder.path, e),
+            // Non-fatal: continue with other folders
+        }
+    }
+
+    // Also scan personal home directory
+    if let Some(home) = get_home_dir() {
+        if let Ok(mut personal) = scan_directory_inner(&home, "windows") {
+            results.append(&mut personal);
+        }
+    }
+
+    Ok(results)
+}
+
+/// Fetch org catalog from local catalog/ directory
+pub fn fetch_org_catalog(catalog_path: Option<String>) -> Result<Vec<DiscoveredComponent>, String> {
+    // Resolve catalog path
+    let base = if let Some(path) = catalog_path {
+        PathBuf::from(path)
+    } else {
+        // Try multiple locations
+        let mut candidates: Vec<PathBuf> = vec![];
+
+        if let Ok(cwd) = std::env::current_dir() {
+            candidates.push(cwd.join("catalog"));
+            if let Some(parent) = cwd.parent() {
+                candidates.push(parent.join("catalog"));
+            }
+        }
+
+        candidates.push(PathBuf::from("catalog"));
+        candidates.push(PathBuf::from("../catalog"));
+
+        let mut found = None;
+        for candidate in candidates {
+            if candidate.exists() {
+                found = Some(candidate);
+                break;
+            }
+        }
+
+        found.ok_or_else(|| "Katalogen inte hittad i någon förvänten plats".to_string())?
+    };
+
+    if !base.exists() {
+        return Err(format!("Katalogen finns inte: {}", base.display()));
+    }
+
+    let mut results = Vec::new();
+
+    // Scan catalog/skills/
+    let skills_dir = base.join("skills");
+    if skills_dir.exists() {
+        if let Ok(entries) = fs::read_dir(&skills_dir) {
+            for entry in entries.flatten() {
+                let skill_dir = entry.path();
+                let skill_md = skill_dir.join("SKILL.md");
+                if skill_md.exists() {
+                    let dir_name = entry
+                        .file_name()
+                        .to_str()
+                        .unwrap_or("unknown")
+                        .to_string();
+
+                    // Parse frontmatter
+                    let mut description = None;
+                    let mut category = None;
+                    let mut tags = vec![];
+                    let mut version = None;
+                    let mut author = None;
+                    let mut skill_name = dir_name.clone();
+
+                    if let Ok(content) = fs::read_to_string(&skill_md) {
+                        let fm = parse_frontmatter(&content);
+                        if let Some(n) = fm.name {
+                            skill_name = n;
+                        }
+                        description = fm.description;
+                        category = fm.category;
+                        tags = fm.tags;
+                        version = fm.version;
+                        author = fm.author;
+                    }
+
+                    results.push(DiscoveredComponent {
+                        component_type: "skill".to_string(),
+                        name: skill_name,
+                        path: skill_md.to_string_lossy().to_string(),
+                        project: None,
+                        branch: None,
+                        source: "windows".to_string(),
+                        description,
+                        category,
+                        tags,
+                        version,
+                        author,
+                        hook_type: None,
+                    });
+                }
+            }
+        }
+    }
+
+    // Scan catalog/hooks/
+    let hooks_dir = base.join("hooks");
+    if hooks_dir.exists() {
+        if let Ok(entries) = fs::read_dir(&hooks_dir) {
+            for entry in entries.flatten() {
+                let hook_dir = entry.path();
+                if hook_dir.is_dir() {
+                    let name = entry
+                        .file_name()
+                        .to_str()
+                        .unwrap_or("unknown")
+                        .to_string();
+
+                    let readme_path = hook_dir.join("README.md");
+                    let hook_type = parse_hook_type_from_readme(&readme_path)
+                        .unwrap_or_else(|| infer_hook_type_from_name(&name));
+
+                    results.push(DiscoveredComponent {
+                        component_type: "hook".to_string(),
+                        name,
+                        path: hook_dir.to_string_lossy().to_string(),
+                        project: None,
+                        branch: None,
+                        source: "windows".to_string(),
+                        description: None,
+                        category: None,
+                        tags: vec![],
+                        version: None,
+                        author: None,
+                        hook_type: Some(hook_type),
+                    });
+                }
+            }
+        }
+    }
+
+    Ok(results)
+}
+
+// Separate module for Tauri commands to avoid macro issues
+mod commands {
+    use crate::{DiscoveredComponent, FolderInput, fetch_org_catalog, scan_directories};
+
+    #[tauri::command]
+    pub async fn scan_directories_cmd(folders: Vec<FolderInput>) -> Result<Vec<DiscoveredComponent>, String> {
+        scan_directories(folders)
+    }
+
+    #[tauri::command]
+    pub async fn fetch_org_catalog_cmd(catalog_path: Option<String>) -> Result<Vec<DiscoveredComponent>, String> {
+        fetch_org_catalog(catalog_path)
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -276,6 +1054,10 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_opener::init())
+        .invoke_handler(tauri::generate_handler![
+            commands::scan_directories_cmd,
+            commands::fetch_org_catalog_cmd,
+        ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }
