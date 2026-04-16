@@ -121,7 +121,7 @@ export default function App() {
           ) : (
             <>
               {/* Catalog view */}
-              <div style={{ flex: selected ? "0 0 420px" : 1, overflow: "auto", padding: "24px", display: "flex", flexDirection: "column", gap: "20px" }}>
+              <div style={{ flex: selected ? "0 0 420px" : 1, overflow: "auto", padding: "24px", display: "flex", flexDirection: "column", gap: "20px", paddingRight: "8px" }}>
 
                 {/* Auth banners */}
                 {tab === "org" && catalog.authState === "unconfigured" && (
@@ -188,9 +188,10 @@ export default function App() {
       <style>{`
         @import url('https://fonts.googleapis.com/css2?family=Outfit:wght@400;600;700&family=DM+Mono:wght@400;500&display=swap');
         * { box-sizing: border-box; }
-        ::-webkit-scrollbar { width: 4px; }
+        ::-webkit-scrollbar { width: 8px; height: 8px; }
         ::-webkit-scrollbar-track { background: transparent; }
-        ::-webkit-scrollbar-thumb { background: ${t.scrollThumb}; border-radius: 2px; }
+        ::-webkit-scrollbar-thumb { background: ${t.scrollThumb}; border-radius: 4px; }
+        ::-webkit-scrollbar-thumb:hover { background: ${t.scrollThumb}cc; }
         input::placeholder, textarea::placeholder { color: ${t.textDim}; }
         select option { background: ${t.inputBg}; color: ${t.text}; }
       `}</style>

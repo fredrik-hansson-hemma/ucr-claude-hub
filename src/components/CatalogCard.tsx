@@ -61,7 +61,18 @@ export function CatalogCard({ item, selected, onClick, t }: Props) {
           {hasUpdate && <UpdateBadge t={t} />}
         </div>
       </div>
-      <p style={{ fontSize: "12px", color: t.textMuted, lineHeight: 1.5, margin: 0, fontFamily: "'Outfit',sans-serif" }}>
+      <p style={{
+        fontSize: "12px",
+        color: t.textMuted,
+        lineHeight: 1.5,
+        margin: 0,
+        fontFamily: "'Outfit',sans-serif",
+        display: "-webkit-box",
+        WebkitLineClamp: 2,
+        WebkitBoxOrient: "vertical" as any,
+        overflow: "hidden",
+        textOverflow: "ellipsis"
+      }}>
         {item.description}
       </p>
       <div style={{ display: "flex", flexWrap: "wrap", gap: "4px" }}>
