@@ -1,0 +1,58 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(*)",
+      "Read(*)",
+      "Edit(*)",
+      "Write(*)",
+      "WebFetch(*)",
+      "WebSearch(*)",
+      "mcp__claude_ai_Atlassian*"
+    ],
+    "deny": [
+      "Edit(.claude/settings.local.json)",
+      "Write(.claude/settings.local.json)",
+      "Edit(.claude/hooks/*)",
+      "Write(.claude/hooks/*)",
+      "Edit(.devcontainer/*)",
+      "Write(.devcontainer/*)",
+      "Bash(rm*.devcontainer*)",
+      "Bash(mv*.devcontainer*)",
+      "Bash(rm*.claude/settings*)",
+      "Bash(rm*.claude/hooks*)",
+      "Bash(git push --force*)",
+      "Bash(git push -f *)",
+      "Bash(git push origin main*)",
+      "Bash(git push origin master*)",
+      "Bash(git reset --hard*)",
+      "Bash(mysql*)",
+      "Bash(mariadb*)",
+      "Bash(psql*)",
+      "Bash(mongosh*)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/pre_tool_use.sh\""
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/prompt_guard.sh\""
+          }
+        ]
+      }
+    ]
+  }
+}

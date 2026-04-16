@@ -16,21 +16,31 @@ UCR Claude Hub hjälper utvecklare att:
 ## Förutsättningar
 
 - Windows 11 med WSL2 (primär målgrupp)
-- [Node.js](https://nodejs.org/) 20+
+- [pnpm](https://pnpm.io/) (inkluderar Node.js via `pnpm env use --global lts`)
 - [Rust](https://rustup.rs/) (för Tauri)
 - [Tauri CLI](https://tauri.app/start/): `cargo install tauri-cli`
 
 ## Kom igång
 
+Kör kommandona i PowerShell (eller Windows Terminal) — appen är Windows-native.
+
+Installera pnpm om du inte redan har det:
+
+```powershell
+iwr https://get.pnpm.io/install.ps1 -useb | iex
+```
+
+Starta sedan ett nytt PowerShell-fönster och kör:
+
 ```bash
 # Installera beroenden
-npm install
+pnpm install
 
 # Starta i dev-läge
-npm run tauri dev
+pnpm tauri dev
 
 # Bygg produktion
-npm run tauri build
+pnpm tauri build
 ```
 
 ## Projektstruktur

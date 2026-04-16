@@ -12,7 +12,7 @@ export default defineConfig(async () => ({
   // Tauri expects a fixed port
   server: {
     port: 1420,
-    strictPort: true,
+    strictPort: false,
     watch: {
       // Tell vite to ignore watching `src-tauri`
       ignored: ["**/src-tauri/**"],

@@ -15,7 +15,8 @@ pub struct DiscoveredComponent {
 
 /// Scan a root directory recursively for .claude/ folders.
 /// Returns all discovered components with their paths and git branch info.
-#[tauri::command]
+// #[command] - DISABLED DUE TO MACRO DUPLICATION BUG
+// #[command]
 pub fn scan_directory(root_path: String, source: String) -> Result<Vec<DiscoveredComponent>, String> {
     let root = PathBuf::from(&root_path);
     if !root.exists() {
@@ -146,7 +147,8 @@ fn read_branch_from_head(head_file: &Path) -> Option<String> {
 
 /// Detect available WSL distributions on Windows.
 /// Returns a list of paths like \\wsl$\Ubuntu\home\<user>
-#[tauri::command]
+// #[command] - DISABLED DUE TO MACRO DUPLICATION BUG
+// #[command]
 pub fn detect_wsl_homes() -> Vec<String> {
     let wsl_root = PathBuf::from(r"\\wsl$");
     if !wsl_root.exists() {
@@ -176,7 +178,8 @@ pub fn detect_wsl_homes() -> Vec<String> {
 }
 
 /// Read and parse a SKILL.md file, returning its frontmatter as JSON.
-#[tauri::command]
+// #[command] - DISABLED DUE TO MACRO DUPLICATION BUG
+// #[command]
 pub fn read_skill_md(path: String) -> Result<String, String> {
     let content = fs::read_to_string(&path)
         .map_err(|e| format!("Kunde inte läsa {}: {}", path, e))?;
@@ -193,7 +196,8 @@ pub fn read_skill_md(path: String) -> Result<String, String> {
 }
 
 /// Read two SKILL.md files and return a simple line-by-line diff.
-#[tauri::command]
+// #[command] - DISABLED DUE TO MACRO DUPLICATION BUG
+// #[command]
 pub fn diff_skill_files(local_path: String, org_path: String) -> Result<Vec<serde_json::Value>, String> {
     let local = fs::read_to_string(&local_path)
         .map_err(|e| format!("Kunde inte läsa lokal fil: {}", e))?;
@@ -231,7 +235,8 @@ pub fn diff_skill_files(local_path: String, org_path: String) -> Result<Vec<serd
 }
 
 /// Copy a skill directory from source to destination.
-#[tauri::command]
+// #[command] - DISABLED DUE TO MACRO DUPLICATION BUG
+// #[command]
 pub fn copy_skill(from_path: String, to_path: String) -> Result<(), String> {
     let src = PathBuf::from(&from_path);
     let dst = PathBuf::from(&to_path);
@@ -271,13 +276,6 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![
-            scan_directory,
-            detect_wsl_homes,
-            read_skill_md,
-            diff_skill_files,
-            copy_skill,
-        ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }
