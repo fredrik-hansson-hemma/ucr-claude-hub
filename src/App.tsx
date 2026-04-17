@@ -109,7 +109,7 @@ export default function App() {
 
           {/* Settings */}
           {isSettings ? (
-            <div style={{ flex: 1, overflow: "auto", padding: "32px 40px", maxWidth: "660px" }}>
+            <div style={{ flex: 1, minHeight: 0, overflow: "auto", padding: "32px 40px", maxWidth: "660px" }}>
               <SettingsPanel
                 authState={catalog.authState}
                 setAuthState={catalog.setAuthState}
@@ -121,7 +121,7 @@ export default function App() {
           ) : (
             <>
               {/* Catalog view */}
-              <div style={{ flex: selected ? "0 0 420px" : 1, overflow: "auto", padding: "24px", display: "flex", flexDirection: "column", gap: "20px", paddingRight: "8px" }}>
+              <div style={{ flex: selected ? "0 0 420px" : 1, minHeight: 0, overflow: "auto", padding: "24px", display: "flex", flexDirection: "column", gap: "20px", paddingRight: "8px" }}>
 
                 {/* Auth banners */}
                 {tab === "org" && catalog.authState === "unconfigured" && (
@@ -169,7 +169,7 @@ export default function App() {
 
               {/* Detail panel */}
               {selected && (
-                <div style={{ width: "340px", borderLeft: `1px solid ${t.panelBorder}`, padding: "24px", flexShrink: 0, overflow: "auto" }}>
+                <div style={{ width: "340px", minHeight: 0, borderLeft: `1px solid ${t.panelBorder}`, padding: "24px", flexShrink: 0, overflow: "auto" }}>
                   <DetailPanel
                     item={selected}
                     onClose={() => setSelected(null)}
