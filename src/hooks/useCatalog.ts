@@ -112,8 +112,55 @@ interface CatalogData {
 }
 
 export function useCatalog(): CatalogData {
-  const [authState, setAuthState] = useState<AuthState>("logged_in");
-  const [folders, setFolders] = useState<ProjectFolder[]>(mockProjectFolders);
+  // Load auth state from localStorage on mount
+  const [authState, setAuthStateValue] = useState<AuthState>(() => {
+    try {
+      const stored = localStorage.getItem("ucr_auth_state");
+      if (stored) {
+        console.log("Loaded auth state from localStorage:", stored);
+        return stored as AuthState;
+      }
+    } catch (err) {
+      console.error("Failed to load auth state from localStorage:", err);
+    }
+    return "logged_in";
+  });
+
+  // Save auth state to localStorage whenever it changes
+  const setAuthState = (newState: AuthState) => {
+    console.log("Saving auth state to localStorage:", newState);
+    setAuthStateValue(newState);
+    try {
+      localStorage.setItem("ucr_auth_state", newState);
+    } catch (err) {
+      console.error("Failed to save auth state to localStorage:", err);
+    }
+  };
+
+  // Load folders from localStorage on mount
+  const [folders, setFoldersState] = useState<ProjectFolder[]>(() => {
+    try {
+      const stored = localStorage.getItem("ucr_project_folders");
+      if (stored) {
+        console.log("Loaded folders from localStorage:", stored);
+        return JSON.parse(stored);
+      }
+    } catch (err) {
+      console.error("Failed to load folders from localStorage:", err);
+    }
+    return mockProjectFolders;
+  });
+
+  // Save folders to localStorage whenever they change
+  const setFolders = (newFolders: ProjectFolder[]) => {
+    console.log("Saving folders to localStorage:", newFolders);
+    setFoldersState(newFolders);
+    try {
+      localStorage.setItem("ucr_project_folders", JSON.stringify(newFolders));
+    } catch (err) {
+      console.error("Failed to save folders to localStorage:", err);
+    }
+  };
   const [loading, setLoading] = useState(false);
   const [tauriLoaded, setTauriLoaded] = useState(false);
   const [invokeFunc, setInvokeFunc] = useState<((command: string, args?: Record<string, any>) => Promise<any>) | null>(null);
