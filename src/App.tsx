@@ -63,12 +63,12 @@ export default function App() {
   const isSettings = tab === "settings";
 
   const Section = ({ title, items }: { title: string; items: CatalogItem[] }) => (
-    <div>
+    <div style={{ width: "100%" }}>
       <div style={{ display: "flex", alignItems: "center", gap: "10px", marginBottom: "12px" }}>
         <h3 style={{ fontFamily: "'Outfit',sans-serif", fontWeight: 700, fontSize: "13px", color: t.textSubtle, textTransform: "uppercase", letterSpacing: "0.1em", margin: 0 }}>{title}</h3>
         <span style={{ background: t.activeNavBg, border: `1px solid ${t.panelBorder}`, borderRadius: "4px", padding: "1px 7px", fontSize: "11px", fontFamily: "'DM Mono',monospace", color: t.textSubtle }}>{items.length}</span>
       </div>
-      <div style={{ display: "grid", gridTemplateColumns: selected ? "1fr" : "repeat(auto-fill,minmax(280px,1fr))", gap: "10px" }}>
+      <div style={{ display: "grid", gridTemplateColumns: selected ? "1fr" : "repeat(auto-fill,minmax(280px,1fr))", gap: "10px", width: "100%" }}>
         {items.map((item) => (
           <CatalogCard key={item.id} item={item} selected={selected?.id === item.id} onClick={setSelected} t={t} />
         ))}
@@ -121,7 +121,7 @@ export default function App() {
           ) : (
             <>
               {/* Catalog view */}
-              <div style={{ flex: selected ? "0 0 420px" : 1, minHeight: 0, overflow: "auto", padding: "24px", display: "flex", flexDirection: "column", gap: "20px", paddingRight: "8px" }}>
+              <div style={{ flex: selected ? "0 0 420px" : 1, minHeight: 0, minWidth: 0, overflow: "auto", padding: "24px", display: "flex", flexDirection: "column", gap: "20px", paddingRight: "8px" }}>
 
                 {/* Auth banners */}
                 {tab === "org" && catalog.authState === "unconfigured" && (
