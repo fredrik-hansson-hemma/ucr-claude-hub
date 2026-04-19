@@ -67,9 +67,10 @@ export function CatalogCard({ item, selected, onClick, t }: Props) {
         lineHeight: 1.5,
         margin: 0,
         fontFamily: "'Outfit',sans-serif",
-        maxHeight: "3em",
+        display: "-webkit-box",
+        WebkitLineClamp: 2,
+        WebkitBoxOrient: "vertical" as const,
         overflow: "hidden",
-        textOverflow: "ellipsis"
       }}>
         {item.description}
       </p>

@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import type { Skill, Hook, McpServer, AuthState, ProjectFolder, Scope } from "@/types";
 import { colorForCategory } from "@/types";
 import {
@@ -13,7 +13,6 @@ import {
 } from "@/data/mock";
 
 const IS_TAURI = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
-console.log("IS_TAURI:", IS_TAURI);
 
 // ── Types from Rust ────────────────────────────────────────────────────────
 interface DiscoveredComponent {
@@ -47,6 +46,8 @@ function iconForCategory(cat: string): string {
 }
 
 function isPersonalPath(c: DiscoveredComponent): boolean {
+  // Components with a project set are project-level, even if inside a .claude folder
+  if (c.project) return false;
   const p = c.path.toLowerCase();
   return p.includes("/.claude/") || p.includes("\\.claude\\");
 }
@@ -54,7 +55,7 @@ function isPersonalPath(c: DiscoveredComponent): boolean {
 function mapToSkill(component: DiscoveredComponent, scope: Scope): Skill {
   const c = component;
   return {
-    id: `${scope}-skill-${c.name.toLowerCase().replace(/\s+/g, "-")}`,
+    id: `${scope}-skill-${c.path.replace(/[^a-z0-9]/gi, "-").toLowerCase()}`,
     type: "skill",
     name: c.name,
     description: c.description ?? "",
@@ -75,7 +76,7 @@ function mapToSkill(component: DiscoveredComponent, scope: Scope): Skill {
 function mapToHook(component: DiscoveredComponent, scope: Scope): Hook {
   const c = component;
   return {
-    id: `${scope}-hook-${c.name.toLowerCase().replace(/\s+/g, "-")}`,
+    id: `${scope}-hook-${c.path.replace(/[^a-z0-9]/gi, "-").toLowerCase()}`,
     type: "hook",
     hookType: (c.hook_type ?? "PreToolUse") as any,
     name: c.name,
@@ -91,6 +92,17 @@ function mapToHook(component: DiscoveredComponent, scope: Scope): Hook {
     branch: c.branch,
     source: c.source,
   };
+}
+
+function updateFoundCounts(
+  folders: ProjectFolder[],
+  items: DiscoveredComponent[]
+): ProjectFolder[] {
+  return folders.map((f) => {
+    const fp = f.path.toLowerCase();
+    const count = items.filter((c) => c.path.toLowerCase().startsWith(fp)).length;
+    return { ...f, found: count, scanning: false };
+  });
 }
 
 interface CatalogData {
@@ -109,210 +121,158 @@ interface CatalogData {
   setFolders: (f: ProjectFolder[]) => void;
   rescan: () => void;
   loading: boolean;
+  orgError: string | null;
 }
 
 export function useCatalog(): CatalogData {
-  // Load auth state from localStorage on mount
   const [authState, setAuthStateValue] = useState<AuthState>(() => {
     try {
       const stored = localStorage.getItem("ucr_auth_state");
-      if (stored) {
-        console.log("Loaded auth state from localStorage:", stored);
-        return stored as AuthState;
-      }
-    } catch (err) {
-      console.error("Failed to load auth state from localStorage:", err);
-    }
+      if (stored) return stored as AuthState;
+    } catch {}
     return "logged_in";
   });
 
-  // Save auth state to localStorage whenever it changes
   const setAuthState = (newState: AuthState) => {
-    console.log("Saving auth state to localStorage:", newState);
     setAuthStateValue(newState);
-    try {
-      localStorage.setItem("ucr_auth_state", newState);
-    } catch (err) {
-      console.error("Failed to save auth state to localStorage:", err);
-    }
+    try { localStorage.setItem("ucr_auth_state", newState); } catch {}
   };
 
-  // Load folders from localStorage on mount
   const [folders, setFoldersState] = useState<ProjectFolder[]>(() => {
     try {
       const stored = localStorage.getItem("ucr_project_folders");
-      if (stored) {
-        console.log("Loaded folders from localStorage:", stored);
-        return JSON.parse(stored);
-      }
-    } catch (err) {
-      console.error("Failed to load folders from localStorage:", err);
-    }
+      if (stored) return JSON.parse(stored);
+    } catch {}
     return mockProjectFolders;
   });
 
-  // Save folders to localStorage whenever they change
+  // Persists to localStorage; use this for external folder changes (add/remove/toggle).
   const setFolders = (newFolders: ProjectFolder[]) => {
-    console.log("Saving folders to localStorage:", newFolders);
     setFoldersState(newFolders);
-    try {
-      localStorage.setItem("ucr_project_folders", JSON.stringify(newFolders));
-    } catch (err) {
-      console.error("Failed to save folders to localStorage:", err);
-    }
+    try { localStorage.setItem("ucr_project_folders", JSON.stringify(newFolders)); } catch {}
   };
+
   const [loading, setLoading] = useState(false);
   const [tauriLoaded, setTauriLoaded] = useState(false);
+  const [orgError, setOrgError] = useState<string | null>(null);
   const [invokeFunc, setInvokeFunc] = useState<((command: string, args?: Record<string, any>) => Promise<any>) | null>(null);
   const [orgComponents, setOrgComponents] = useState<DiscoveredComponent[]>([]);
   const [projectComponents, setProjectComponents] = useState<DiscoveredComponent[]>([]);
   const [personalComponents, setPersonalComponents] = useState<DiscoveredComponent[]>([]);
 
-  // Initialize Tauri invoke function
+  // Ref so scan effects can read current folders without being re-triggered by count updates.
+  const foldersRef = useRef(folders);
+  useEffect(() => { foldersRef.current = folders; }, [folders]);
+
   useEffect(() => {
-    if (!IS_TAURI) {
-      console.log("Not in Tauri environment");
-      setTauriLoaded(true);
-      return;
-    }
+    if (!IS_TAURI) { setTauriLoaded(true); return; }
 
     import("@tauri-apps/api/core")
-      .then((m) => {
-        console.log("Tauri invoke loaded");
-        setInvokeFunc(() => m.invoke);
-      })
-      .catch((err) => {
-        console.error("Failed to load Tauri invoke:", err);
-        setTauriLoaded(true);
-      });
+      .then((m) => setInvokeFunc(() => m.invoke))
+      .catch(() => setTauriLoaded(true));
   }, []);
 
-  // Load data from Tauri once invoke is ready
+  // Runs once when invoke becomes available. Fetches org catalog and scans folders in parallel.
   useEffect(() => {
-    if (!IS_TAURI) {
-      console.log("Not in Tauri, using mock data");
-      setTauriLoaded(true);
-      return;
-    }
+    if (!IS_TAURI) { setTauriLoaded(true); return; }
+    if (!invokeFunc) return;
 
-    if (!invokeFunc) {
-      console.log("Invoke function not yet loaded");
-      return;
-    }
-
-    console.log("Loading catalog data from Tauri...");
     setLoading(true);
     (async () => {
       try {
-        console.log("Fetching org catalog...");
-        const orgItems = await invokeFunc("fetch_org_catalog_cmd", { catalogPath: null });
-        console.log("Org items:", orgItems);
-        setOrgComponents(orgItems ?? []);
-
-        // Scan project folders
-        const activeFolders = folders
+        const activeFolders = foldersRef.current
           .filter((f) => f.active)
           .map((f) => ({ path: f.path, source: f.source }));
-        console.log("Active folders to scan:", activeFolders);
 
-        if (activeFolders.length > 0) {
-          const localItems = await invokeFunc("scan_directories_cmd", { folders: activeFolders });
-          console.log("Local items from scan:", localItems);
-          const items = localItems ?? [];
-          const projectItems = items.filter((c: DiscoveredComponent) => !isPersonalPath(c));
-          const personalItems = items.filter((c: DiscoveredComponent) => isPersonalPath(c));
-          console.log("Project items:", projectItems);
-          console.log("Personal items:", personalItems);
-          setProjectComponents(projectItems);
-          setPersonalComponents(personalItems);
+        const [orgResult, localItems] = await Promise.allSettled([
+          invokeFunc("fetch_org_catalog_cmd", { catalogPath: null }),
+          activeFolders.length > 0
+            ? invokeFunc("scan_directories_cmd", { folders: activeFolders })
+            : Promise.resolve([]),
+        ]);
+
+        if (orgResult.status === "fulfilled") {
+          setOrgComponents(orgResult.value ?? []);
+          setOrgError(null);
+        } else {
+          setOrgError(String(orgResult.reason));
+        }
+
+        const items: DiscoveredComponent[] = localItems.status === "fulfilled" ? (localItems.value ?? []) : [];
+        setProjectComponents(items.filter((c) => !isPersonalPath(c)));
+        setPersonalComponents(items.filter((c) => isPersonalPath(c)));
+
+        // Update found counts without triggering a new scan (setFoldersState, not setFolders)
+        if (items.length > 0) {
+          setFoldersState(updateFoundCounts(foldersRef.current, items));
         }
       } catch (err) {
-        console.error("Tauri invoke failed:", err);
+        console.error("Tauri catalog load failed:", err);
       } finally {
         setLoading(false);
         setTauriLoaded(true);
       }
     })();
-  }, [invokeFunc, folders]);
+  }, [invokeFunc]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const rescan = () => {
     if (!IS_TAURI || !invokeFunc) {
-      console.log("Rescan: not in Tauri environment or invoke not ready");
       setLoading(true);
       setTimeout(() => setLoading(false), 800);
       return;
     }
 
-    console.log("Starting rescan...");
     setLoading(true);
-    const activeFolders = folders
+    const activeFolders = foldersRef.current
       .filter((f) => f.active)
       .map((f) => ({ path: f.path, source: f.source }));
 
-    console.log("Rescan folders:", activeFolders);
-    invokeFunc("scan_directories_cmd", { folders: activeFolders })
-      .then((items: DiscoveredComponent[]) => {
-        console.log("Rescan items:", items);
-        items = items ?? [];
-        const projectItems = items.filter((c) => !isPersonalPath(c));
-        const personalItems = items.filter((c) => isPersonalPath(c));
-        console.log("After rescan - project items:", projectItems);
-        console.log("After rescan - personal items:", personalItems);
-        setProjectComponents(projectItems);
-        setPersonalComponents(personalItems);
+    Promise.allSettled([
+      invokeFunc("fetch_org_catalog_cmd", { catalogPath: null }),
+      activeFolders.length > 0
+        ? invokeFunc("scan_directories_cmd", { folders: activeFolders })
+        : Promise.resolve([]),
+    ])
+      .then(([orgResult, localResult]) => {
+        if (orgResult.status === "fulfilled") {
+          setOrgComponents(orgResult.value ?? []);
+          setOrgError(null);
+        } else {
+          setOrgError(String(orgResult.reason));
+        }
+        const items: DiscoveredComponent[] = localResult.status === "fulfilled" ? (localResult.value ?? []) : [];
+        setProjectComponents(items.filter((c) => !isPersonalPath(c)));
+        setPersonalComponents(items.filter((c) => isPersonalPath(c)));
+        if (items.length > 0) {
+          setFoldersState(updateFoundCounts(foldersRef.current, items));
+        }
       })
-      .catch((err) => console.error("Rescan error:", err))
       .finally(() => setLoading(false));
   };
 
-  // Use real data when available, fallback to mock
   const authBlocked = authState === "unconfigured" || authState === "logged_out";
   const useRealData = IS_TAURI && tauriLoaded && !authBlocked;
 
-  if (tauriLoaded) {
-    console.log("useCatalog state:", {
-      IS_TAURI,
-      tauriLoaded,
-      authBlocked,
-      useRealData,
-      orgComponents: orgComponents.length,
-      projectComponents: projectComponents.length,
-      personalComponents: personalComponents.length,
-    });
-  }
-
-  const result = {
+  return {
     orgSkills: useRealData
-      ? orgComponents
-          .filter((c) => c.component_type === "skill")
-          .map((c) => mapToSkill(c, "org"))
+      ? orgComponents.filter((c) => c.component_type === "skill").map((c) => mapToSkill(c, "org"))
       : mockOrgSkills,
     orgHooks: useRealData
-      ? orgComponents
-          .filter((c) => c.component_type === "hook")
-          .map((c) => mapToHook(c, "org"))
+      ? orgComponents.filter((c) => c.component_type === "hook").map((c) => mapToHook(c, "org"))
       : mockOrgHooks,
     orgMcp: authBlocked ? [] : mockOrgMcp,
     projectSkills: useRealData
-      ? projectComponents
-          .filter((c) => c.component_type === "skill")
-          .map((c) => mapToSkill(c, "project"))
+      ? projectComponents.filter((c) => c.component_type === "skill").map((c) => mapToSkill(c, "project"))
       : mockProjectSkills,
     projectHooks: useRealData
-      ? projectComponents
-          .filter((c) => c.component_type === "hook")
-          .map((c) => mapToHook(c, "project"))
+      ? projectComponents.filter((c) => c.component_type === "hook").map((c) => mapToHook(c, "project"))
       : [],
     projectMcp: [],
     personalSkills: useRealData
-      ? personalComponents
-          .filter((c) => c.component_type === "skill")
-          .map((c) => mapToSkill(c, "personal"))
+      ? personalComponents.filter((c) => c.component_type === "skill").map((c) => mapToSkill(c, "personal"))
       : mockPersonalSkills,
     personalHooks: useRealData
-      ? personalComponents
-          .filter((c) => c.component_type === "hook")
-          .map((c) => mapToHook(c, "personal"))
+      ? personalComponents.filter((c) => c.component_type === "hook").map((c) => mapToHook(c, "personal"))
       : mockPersonalHooks,
     personalMcp: mockPersonalMcp,
     folders,
@@ -321,15 +281,6 @@ export function useCatalog(): CatalogData {
     setFolders,
     rescan,
     loading,
+    orgError,
   };
-
-  if (tauriLoaded && useRealData) {
-    console.log("useCatalog returning:", {
-      orgSkills: result.orgSkills.length,
-      projectSkills: result.projectSkills.length,
-      personalSkills: result.personalSkills.length,
-    });
-  }
-
-  return result;
 }

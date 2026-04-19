@@ -115,6 +115,7 @@ export default function App() {
                 setAuthState={catalog.setAuthState}
                 folders={catalog.folders}
                 setFolders={catalog.setFolders}
+                rescan={catalog.rescan}
                 t={t}
               />
             </div>
@@ -136,6 +137,9 @@ export default function App() {
                 {tab === "org" && catalog.authState === "dev" && (
                   <InfoBanner icon="🛠️" text="Dev-läge · läser org-katalog från lokal mapp." color={t.infoColor} bg={t.infoBg} border={t.infoBorder} />
                 )}
+                {tab === "org" && catalog.orgError && (
+                  <InfoBanner icon="⚠️" text={`Org-katalogen kunde inte läsas: ${catalog.orgError}`} color={t.warnColor} bg={t.warnBg} border={t.warnBorder} action={() => setTab("settings")} actionLabel="Inställningar →" />
+                )}
                 {tab === "project" && (
                   <InfoBanner icon="📁" text={`Skannar ${catalog.folders.filter((f) => f.active).length} katalog(er) · ${projectTotal} komponenter hittade`} color={t.textMuted} bg={t.activeNavBg} border={t.panelBorder} action={() => setTab("settings")} actionLabel="Hantera →" />
                 )}
@@ -151,11 +155,18 @@ export default function App() {
                   />
                 </div>
 
-                {skills.length > 0 && <Section title="Skills" items={skills} />}
-                {hooks.length  > 0 && <Section title="Hooks"  items={hooks}  />}
-                {mcps.length   > 0 && <Section title="MCP Servrar" items={mcps} />}
+                {catalog.loading && (
+                  <div style={{ display: "flex", alignItems: "center", gap: "10px", padding: "8px 0", color: t.textMuted }}>
+                    <span style={{ fontSize: "14px", animation: "spin 1s linear infinite", display: "inline-block" }}>⟳</span>
+                    <span style={{ fontFamily: "'Outfit',sans-serif", fontSize: "13px" }}>Skannar...</span>
+                  </div>
+                )}
 
-                {display.length === 0 && (
+                {!catalog.loading && skills.length > 0 && <Section title="Skills" items={skills} />}
+                {!catalog.loading && hooks.length  > 0 && <Section title="Hooks"  items={hooks}  />}
+                {!catalog.loading && mcps.length   > 0 && <Section title="MCP Servrar" items={mcps} />}
+
+                {!catalog.loading && display.length === 0 && (
                   <div style={{ textAlign: "center", padding: "60px 0", color: t.emptyColor }}>
                     <div style={{ fontSize: "32px", marginBottom: "12px" }}>◇</div>
                     <div style={{ fontFamily: "'Outfit',sans-serif", fontSize: "14px" }}>
@@ -188,6 +199,7 @@ export default function App() {
       <style>{`
         @import url('https://fonts.googleapis.com/css2?family=Outfit:wght@400;600;700&family=DM+Mono:wght@400;500&display=swap');
         * { box-sizing: border-box; }
+        @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
         ::-webkit-scrollbar { width: 8px; height: 8px; }
         ::-webkit-scrollbar-track { background: transparent; }
         ::-webkit-scrollbar-thumb { background: ${t.scrollThumb}; border-radius: 4px; }

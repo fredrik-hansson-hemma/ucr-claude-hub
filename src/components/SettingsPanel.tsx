@@ -8,10 +8,11 @@ interface Props {
   setAuthState: (s: AuthState) => void;
   folders: ProjectFolder[];
   setFolders: (f: ProjectFolder[]) => void;
+  rescan: () => void;
   t: Theme;
 }
 
-export function SettingsPanel({ authState, setAuthState, folders, setFolders, t }: Props) {
+export function SettingsPanel({ authState, setAuthState, folders, setFolders, rescan, t }: Props) {
   const [newPath, setNewPath] = useState("");
   const [newSource, setNewSource] = useState<"windows" | "wsl">("windows");
 
@@ -21,10 +22,7 @@ export function SettingsPanel({ authState, setAuthState, folders, setFolders, t 
     const newFolder: ProjectFolder = { id: Date.now().toString(), path: trimmed, source: newSource, found: 0, active: true, scanning: true };
     setFolders([...folders, newFolder]);
     setNewPath("");
-    // Simulate scan
-    setTimeout(() => {
-      setFolders(folders.map((f) => f.scanning ? { ...f, scanning: false, found: Math.floor(Math.random() * 4) + 1 } : f).concat({ ...newFolder, scanning: false, found: Math.floor(Math.random() * 4) + 1 }));
-    }, 1200);
+    rescan();
   };
 
   const removeFolder = (id: string) => setFolders(folders.filter((f) => f.id !== id));
@@ -160,7 +158,7 @@ export function SettingsPanel({ authState, setAuthState, folders, setFolders, t 
 
         <div style={{ borderTop: `1px solid ${t.panelBorder}`, marginTop: "16px", paddingTop: "16px", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
           <span style={{ fontSize: "12px", color: t.textMuted }}>Senaste skanning: 2 min sedan</span>
-          <button style={{ background: t.activeNavBg, border: `1px solid ${t.panelBorder}`, borderRadius: "6px", color: t.textMuted, fontFamily: "'Outfit',sans-serif", fontWeight: 600, fontSize: "12px", padding: "7px 14px", cursor: "pointer" }}>
+          <button onClick={rescan} style={{ background: t.activeNavBg, border: `1px solid ${t.panelBorder}`, borderRadius: "6px", color: t.textMuted, fontFamily: "'Outfit',sans-serif", fontWeight: 600, fontSize: "12px", padding: "7px 14px", cursor: "pointer" }}>
             🔄 Skanna om
           </button>
         </div>

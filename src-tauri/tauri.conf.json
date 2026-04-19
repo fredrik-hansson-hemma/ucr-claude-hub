@@ -24,6 +24,11 @@
       "csp": null
     }
   },
+  "bundle": {
+    "resources": {
+      "../catalog/": "catalog/"
+    }
+  },
   "plugins": {
     "shell": {
       "open": true

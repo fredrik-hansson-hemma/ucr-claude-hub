@@ -81,7 +81,7 @@ export function Sidebar({
           {(tab === "org" || tab === "project") && (
             <div style={{ marginTop: "8px" }}>
               {sectionLabel("Kategori")}
-              {["ETL", "Register", "Databas", "Orkestrering", "Frontend", "Säkerhet"].map((cat) => (
+              {["ETL", "Register", "Databas", "Orkestrering", "Frontend", "Säkerhet", "UX"].map((cat) => (
                 <button key={cat} onClick={() => setCategoryFilter(cat)} style={filterBtn(categoryFilter === cat)}>{cat}</button>
               ))}
             </div>
